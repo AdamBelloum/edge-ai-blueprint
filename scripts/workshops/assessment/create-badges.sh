@@ -82,8 +82,8 @@ workshop_date="${workshop_date:-$default_date}"
 read -r -p 'Only this assessment stem (empty = all): ' stem
 
 printf '\nThe badge list is built from every row of the summary.\n'
-read -r -p 'Have you verified every grade? Type REVIEWED to continue: ' answer
-[[ "$answer" == REVIEWED ]] || {
+read -r -p 'Have you verified every grade? [y/N]: ' answer
+[[ "${answer,,}" == y || "${answer,,}" == yes ]] || {
   printf 'Cancelled. No badges were issued.\n'
   exit 2
 }
@@ -124,8 +124,8 @@ read -r -p 'Also email each participant their badge? [y/N]: ' mail
 send_args=()
 [[ "$mail" =~ ^[Yy]$ ]] && send_args=(--send-email)
 
-read -r -p 'Type ISSUE to issue these badges now: ' go
-[[ "$go" == ISSUE ]] || {
+read -r -p 'Issue these badges now? [y/N]: ' go
+[[ "${go,,}" == y || "${go,,}" == yes ]] || {
   printf 'Cancelled after dry run. No badges were issued.\n'
   exit 2
 }
