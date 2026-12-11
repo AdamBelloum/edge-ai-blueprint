@@ -140,11 +140,11 @@ else
   fail "data/source/train.csv not found"; (( FAIL++ )) || true
 fi
 
-MANIFEST=$(ls "${REPO_ROOT}"/data/fl-recovery/*/partition-manifest.json 2>/dev/null | head -1 || true)
-if [[ -n "$MANIFEST" ]]; then
-  ok "data/fl-recovery partition-manifest.json present"; (( PASS++ )) || true
+RECOVERY_LEFT=$(find "${REPO_ROOT}/data/fl-recovery" "${REPO_ROOT}/data/fl-recovery-manifests" -mindepth 1 2>/dev/null | wc -l || true)
+if [[ "$RECOVERY_LEFT" -eq 0 ]]; then
+  ok "data/fl-recovery and data/fl-recovery-manifests clean after reset"; (( PASS++ )) || true
 else
-  fail "data/fl-recovery/*/partition-manifest.json not found"; (( FAIL++ )) || true
+  fail "recovery artifacts still present ($RECOVERY_LEFT entries)"; (( FAIL++ )) || true
 fi
 
 if [[ -d "${REPO_ROOT}/data/partitions" ]]; then

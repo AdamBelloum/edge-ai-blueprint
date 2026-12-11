@@ -64,6 +64,15 @@ for artifact in artifacts:
 if partitions.exists() and any(partitions.iterdir()):
     refuse("partition artifacts remain")
 
+for recovery_dir in (data / "fl-recovery", data / "fl-recovery-manifests"):
+    if recovery_dir.exists():
+        if recovery_dir.is_symlink() or recovery_dir.resolve() != recovery_dir or not recovery_dir.is_dir():
+            refuse(f"invalid or symlinked recovery directory: {recovery_dir}")
+        for child in recovery_dir.rglob("*"):
+            if child.is_symlink():
+                refuse(f"symlinked recovery artifact: {child}")
+        shutil.rmtree(recovery_dir)
+
 if not source.is_file() or digest(source) != source_before:
     refuse("canonical source changed during cleanup")
 

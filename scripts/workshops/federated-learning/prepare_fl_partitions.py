@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Create reproducible, non-overlapping stratified FL data partitions."""
+"""Create reproducible, non-overlapping FL data partitions.
+
+Strategies:
+  stratified  Every group receives an equal share of every label (IID-like).
+              This is the default and matches the existing pinned evidence.
+  label-skew  Each label is distributed across groups with Dirichlet-drawn
+              proportions (smaller --alpha = stronger skew). Groups see
+              different class mixes, so local-only training is expected to
+              perform worse than federated training.
+"""
 
 from __future__ import annotations
 
@@ -30,6 +39,18 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--groups", type=int, required=True)
 parser.add_argument("--seed", type=int, default=42)
 parser.add_argument(
+    "--partition-strategy",
+    choices=["stratified", "label-skew"],
+    default="stratified",
+    help="stratified (default, IID-like) or label-skew (non-IID, Dirichlet).",
+)
+parser.add_argument(
+    "--alpha",
+    type=float,
+    default=0.5,
+    help="Dirichlet concentration for label-skew. Smaller values give stronger skew.",
+)
+parser.add_argument(
     "--data-root",
     type=Path,
     required=True,
@@ -47,8 +68,10 @@ args = parser.parse_args()
 
 if args.groups < 1:
     raise SystemExit("--groups must be at least 1")
+if args.alpha <= 0:
+    raise SystemExit("--alpha must be greater than 0")
 
-data_root = args.data_root
+data_root = args.data_root.resolve()
 source = data_root / "source" / "train.csv"
 
 if not source.is_file():
@@ -76,15 +99,20 @@ labels = sorted(df["label"].unique().tolist())
 if len(labels) < 2:
     raise SystemExit("Source dataset must contain at least two labels")
 
-label_counts = df["label"].value_counts()
-too_small = label_counts[label_counts < args.groups]
-if not too_small.empty:
-    raise SystemExit(
-        "Cannot create a stratified partition for every group; "
-        f"these labels have fewer rows than groups: {too_small.to_dict()}"
-    )
+if args.partition_strategy == "stratified":
+    label_counts = df["label"].value_counts()
+    too_small = label_counts[label_counts < args.groups]
+    if not too_small.empty:
+        raise SystemExit(
+            "Cannot create a stratified partition for every group; "
+            f"these labels have fewer rows than groups: {too_small.to_dict()}"
+        )
 
 partitions: list[list[pd.DataFrame]] = [[] for _ in range(args.groups)]
+
+# Single generator for label-skew proportions; labels are iterated in sorted
+# order, so the draws are reproducible for a given seed.
+skew_rng = np.random.default_rng(args.seed)
 
 for label in labels:
     label_rows = df[df["label"] == label]
@@ -92,8 +120,28 @@ for label in labels:
     rng = np.random.default_rng(label_seed(args.seed, label))
     rng.shuffle(indices)
 
-    for group_index, chunk in enumerate(np.array_split(indices, args.groups)):
+    if args.partition_strategy == "stratified":
+        chunks = np.array_split(indices, args.groups)
+    else:
+        proportions = skew_rng.dirichlet(np.full(args.groups, args.alpha))
+        cut_points = np.round(
+            np.cumsum(proportions)[:-1] * len(indices)
+        ).astype(int)
+        chunks = np.split(indices, cut_points)
+
+    for group_index, chunk in enumerate(chunks):
         partitions[group_index].append(df.loc[chunk])
+
+empty_groups = [
+    index + 1
+    for index, chunks in enumerate(partitions)
+    if sum(len(chunk) for chunk in chunks) == 0
+]
+if empty_groups:
+    raise SystemExit(
+        f"Partition produced empty group(s): {empty_groups}. "
+        "Increase --alpha or reduce --groups."
+    )
 
 partition_root = (
     args.partition_root
@@ -133,10 +181,16 @@ stale_manifest = partition_root / "partition-manifest.json"
 if stale_manifest.exists():
     stale_manifest.unlink()
 
+strategy_name = (
+    "stratified_non_overlapping"
+    if args.partition_strategy == "stratified"
+    else "label_skew_dirichlet_non_overlapping"
+)
+
 manifest = {
     "source_file": str(source),
     "source_sha256": sha256(source),
-    "strategy": "stratified_non_overlapping",
+    "strategy": strategy_name,
     "seed": args.seed,
     "groups": args.groups,
     "group_id_format": "group_{NN}",
@@ -144,6 +198,8 @@ manifest = {
     "labels": [str(label) for label in labels],
     "partitions": {},
 }
+if args.partition_strategy == "label-skew":
+    manifest["alpha"] = args.alpha
 
 total_rows = 0
 for index, chunks in enumerate(partitions, start=1):
@@ -185,6 +241,7 @@ print(
     json.dumps(
         {
             "groups": args.groups,
+            "strategy": strategy_name,
             "manifest": str(manifest_path),
             "partition_rows": {
                 group_id: details["rows"]
