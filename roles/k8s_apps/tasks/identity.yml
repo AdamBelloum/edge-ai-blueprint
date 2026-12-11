@@ -44,6 +44,22 @@
   tags:
     - identity
 
+- name: Validate Traefik external IP is an IPv4 address
+  ansible.builtin.assert:
+    that:
+      - (ansible_host | default(inventory_hostname)) is match('^([0-9]{1,3}[.]){3}[0-9]{1,3}$')
+    fail_msg: >-
+      Kubernetes externalIPs requires an IPv4 address, but ansible_host is
+      '{{ ansible_host | default(inventory_hostname) }}'. Set ansible_host to
+      the node IP in the inventory (use node_hostname for the DNS name), or
+      re-run scripts/admin/setup-wizard.sh to regenerate it.
+    quiet: true
+  when:
+    - digitafrica_identity_enabled
+    - digitafrica_deployment.expose_mode == 'ingress'
+  tags:
+    - identity
+
 - name: Assign central node address as Traefik external IP
   ansible.builtin.shell: |
     set -euo pipefail
